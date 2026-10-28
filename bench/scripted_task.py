@@ -37,9 +37,7 @@ try:
     T0 = time.perf_counter()
     print(tool("ui_elements", window="CU Bench"))  # arranque en frio de UIA + OCR
     t1 = time.perf_counter()
-    tool("batch", steps=[{"tool": "click_text", "text": "Nombre:"},
-                         {"tool": "click", "x": 405, "y": 183},
-                         {"tool": "type", "text": "Ana", "window": "CU Bench"},
+    tool("batch", steps=[{"tool": "fill", "label": "Nombre:", "text": "Ana"},
                          {"tool": "click_text", "text": "Acepto"},
                          {"tool": "click_text", "text": "Enviar"}])
     t2 = time.perf_counter()

@@ -4,6 +4,7 @@ Uso: python -I test_harness.py <carpeta_salida>"""
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -59,7 +60,7 @@ def main():
         time.sleep(1.5)
         ox, oy = map(int, open(LOG, encoding="utf-8").read().split("origin ")[1].split()[:2])
         shot = tool("screenshot")
-        w = int(shot[0]["text"].split()[1].split("x")[0])
+        w = int(re.search(r"(\d+)x\d+", shot[0]["text"]).group(1))
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
         scale = w / ctypes.windll.user32.GetSystemMetrics(0)

@@ -787,7 +787,7 @@ def _format_ocr(lines):
 
 
 def _find_text(query, nth=1, window=None):
-    """(texto, cx, cy) del texto visible que coincide con query (palabras consecutivas o linea)."""
+    """(texto, cx, cy, semiancho) del texto visible que coincide con query (palabras consecutivas)."""
     lines = ocr_lines(_resolve_window(window))
     import difflib
     q = "".join(query.casefold().split())  # sin espacios: el OCR a veces parte palabras ('Nom bre:')
@@ -808,7 +808,7 @@ def _find_text(query, nth=1, window=None):
                 x0 = min(w[1] - w[3] / 2 for w in span)
                 x1 = max(w[1] + w[3] / 2 for w in span)
                 kind.append((" ".join(w[0] for w in span), round((x0 + x1) / 2),
-                             round(sum(w[2] for w in span) / len(span))))
+                             round(sum(w[2] for w in span) / len(span)), round((x1 - x0) / 2)))
     pool = exact + starts + within + fuzzy
     if len(pool) < nth:
         seen = [t for t, *_ in lines][:40]
@@ -1055,7 +1055,20 @@ Reglas:
    reevalua. Si devuelve DETENIDO, para del todo y explica hasta donde llegaste.
 6. Comprueba el resultado de cada paso importante (con ui_elements o la captura) antes de
    declarar exito; nunca digas que algo funciono si no lo comprobaste.
-7. Al terminar llama a hide_cursor."""
+7. Al terminar llama a hide_cursor.
+8. Velocidad: observa UNA vez (ui_elements, o ocr si no da nombres) y encadena los pasos que ya conoces
+   en UN solo `batch`; solo el ultimo paso devuelve captura. No hace falta leer los esquemas de las
+   herramientas: aqui estan todas.
+
+Referencia rapida (todas las coordenadas son del espacio de `screenshot`; opcionales entre corchetes):
+  screenshot[grid] · zoom(x,y,w,h) · ui_elements[window] · ocr[window|"pantalla"] · list_windows
+  click(x,y[,button]) · double_click(x,y) · right_click(x,y) · move(x,y) · drag(x1,y1,x2,y2)
+  scroll(x,y[,dx,dy]) · type(text[,window]) · key(keys[,window]) ej. "ctrl+s", "enter"
+  click_element(name[,window,type,nth,double]) · click_text(text[,window,nth,dx,dy,double])  (por nombre / texto visible)
+  fill(label,text[,where=right|below,clear,submit,window])  (escribe en el campo junto a una etiqueta visible)
+  open_app(name) · focus_window(title) · wait(seconds) · cursor_position · hide_cursor
+  batch(steps=[{"tool":"fill","label":"Nombre:","text":"Ana"}, {"tool":"click_text","text":"Enviar"}])
+Ejemplo de tarea en 2 llamadas: ocr/ui_elements para ver  ->  batch con fill / click_text / key."""
 
 
 def _xy():
@@ -1068,7 +1081,7 @@ def _schema(props, req):
 
 
 ACTIONS = {"click", "double_click", "right_click", "move", "drag", "scroll", "type", "key", "open_app",
-           "focus_window", "click_element", "click_text"}
+           "focus_window", "click_element", "click_text", "fill"}
 _WINDOW = {"window":{"type": "string", "description": "Opcional: solo ejecutar si el titulo o el "
                                                        "programa de la ventana activa contiene este texto"}}
 _AFTER = " Devuelve la ventana activa y una captura nueva: compruebala."
@@ -1120,6 +1133,15 @@ TOOLS = {
               "las coordenadas de los pasos; no mezcles pasos que dependan de ver el resultado del anterior.",
               _schema({"steps": {"type": "array", "items": {"type": "object", "properties": {
                   "tool": {"type": "string"}}, "required": ["tool"], "additionalProperties": True}}}, ["steps"])),
+    "fill": ("Escribe `text` en el campo que acompaña a la etiqueta visible `label` (OCR): hace clic a su "
+             "DERECHA (where='below': debajo) y teclea. clear=true selecciona todo antes (ctrl+a); submit=true "
+             "pulsa Enter al final. Una sola llamada en vez de click + type." + _AFTER,
+             _schema({"label": {"type": "string", "description": "Texto de la etiqueta, p.ej. 'Nombre:'"},
+                      "text": {"type": "string"},
+                      "where": {"type": "string", "enum": ["right", "below"]},
+                      "clear": {"type": "boolean"}, "submit": {"type": "boolean"},
+                      "window": {"type": "string", "description": "Opcional: titulo/programa de la ventana"},
+                      "nth": {"type": "integer"}}, ["label", "text"])),
     "ocr": ("Lee en TEXTO lo que se ve en una ventana (OCR de Windows) con las coordenadas de cada linea. "
             "Sirve en apps cuyos controles UI Automation no nombra (Tk, Qt, juegos, canvas, imagenes). "
             "window='pantalla' lee toda la pantalla.",
@@ -1130,7 +1152,9 @@ TOOLS = {
                    _schema({"text": {"type": "string"},
                             "window": {"type": "string", "description": "Opcional: titulo/programa de la ventana"},
                             "nth": {"type": "integer", "description": "Opcional: la n-esima coincidencia"},
-                            "double": {"type": "boolean"}}, ["text"])),
+                            "dx": {"type": "integer", "description": "Opcional: desplazamiento X desde el centro del "
+                                                                   "texto (p.ej. para el campo junto a una etiqueta)"},
+                            "dy": {"type": "integer"}, "double": {"type": "boolean"}}, ["text"])),
     "list_windows": ("Lista las ventanas abiertas (titulo, programa, si estan minimizadas) y la activa.",
                      _schema({}, [])),
     "focus_window": ("Trae al frente (y restaura si esta minimizada) la primera ventana cuyo titulo o "
@@ -1253,14 +1277,26 @@ def call(name, a, shot=True):
             header = f"ok: clic en {el[1]} «{el[0]}» en ({el[2]},{el[3]}){note}"
         except ValueError as e:  # UIA no lo ve: probar con el texto visible
             try:
-                label, cx, cy = _find_text(a["name"], int(a.get("nth") or 1), a.get("window"))
+                label, cx, cy, _hw = _find_text(a["name"], int(a.get("nth") or 1), a.get("window"))
             except ValueError:
                 raise e
             header = (f"ok: clic en el texto «{label}» en ({cx},{cy}) (por OCR; UIA no lo exponia)"
                       + click(cx, cy, count=2 if a.get("double") else 1))
     elif name == "click_text":
-        label, cx, cy = _find_text(a["text"], int(a.get("nth") or 1), a.get("window"))
-        header = f"ok: clic en el texto «{label}» en ({cx},{cy})" + click(cx, cy, count=2 if a.get("double") else 1)
+        label, cx, cy, _hw = _find_text(a["text"], int(a.get("nth") or 1), a.get("window"))
+        cx, cy = cx + int(a.get("dx") or 0), cy + int(a.get("dy") or 0)
+        header = f"ok: clic en el texto «{label}» (+{a.get('dx') or 0},{a.get('dy') or 0}) en ({cx},{cy})" \
+                 + click(cx, cy, count=2 if a.get("double") else 1)
+    elif name == "fill":
+        label, cx, cy, hw = _find_text(a["label"], int(a.get("nth") or 1), a.get("window"))
+        tx, ty = (cx, cy + 30) if a.get("where") == "below" else (cx + hw + 45, cy)
+        header = f"ok: campo junto a «{label}» en ({tx},{ty})" + click(tx, ty)
+        if a.get("clear"):
+            press("ctrl+a")
+        type_text(a["text"])
+        if a.get("submit"):
+            press("enter")
+        header += f" · escrito {len(a['text'])} caracteres" + (" + Enter" if a.get("submit") else "")
     elif name == "open_app":
         header = "ok: " + open_app(a["name"])
     elif name == "focus_window":
