@@ -8,6 +8,7 @@ usuario, y respeta WDA_EXCLUDEFROMCAPTURE (el overlay del agente no sale).
 excepcion; el llamador cae a BitBlt si falla.
 """
 import ctypes
+import time
 import uuid
 from ctypes import wintypes as wt
 
@@ -193,6 +194,16 @@ class Duplicator:
             _release(tex.value)
             _release(res.value)
             _method(self.dup, 14)()  # ReleaseFrame
+
+    def wait_quiet(self, quiet_ms, max_ms):
+        """Espera a que la pantalla deje de cambiar: devuelve cuando pasan `quiet_ms` sin fotogramas
+        nuevos o al llegar a `max_ms`. Devuelve los ms esperados."""
+        t0 = time.perf_counter()
+        while (time.perf_counter() - t0) * 1000 < max_ms:
+            left = max_ms - (time.perf_counter() - t0) * 1000
+            if not self._acquire(int(max(1, min(quiet_ms, left)))):
+                break
+        return (time.perf_counter() - t0) * 1000
 
     def _refresh(self):
         # vaciar los fotogramas pendientes para quedarnos con el mas reciente

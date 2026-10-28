@@ -27,6 +27,7 @@ import json
 import os
 import struct
 import sys
+import tempfile
 import time
 import zlib
 from contextlib import contextmanager
@@ -317,13 +318,13 @@ def _point_at_focus():
     if user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(hwnd, None), ctypes.byref(gti)) and gti.hwndCaret:
         p = overlay.POINT(gti.rcCaret.left, gti.rcCaret.bottom)
         user32.ClientToScreen(gti.hwndCaret, ctypes.byref(p))
-        OV.move_to(p.x + 2, p.y + 2)
+        OV.move_to(p.x + 2, p.y + 2, wait=False)
         return
     r = wt.RECT()
     if user32.GetWindowRect(hwnd, ctypes.byref(r)) and r.right > r.left:
         cx = min(max((r.left + r.right) // 2, SX + 10), SX + SW - 10)
         cy = min(max((r.top + r.bottom) // 2, SY + 10), SY + SH - 10)
-        OV.move_to(cx, cy)
+        OV.move_to(cx, cy, wait=False)
 
 
 def _require_window(expect):
@@ -649,6 +650,8 @@ UIA_PS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uia.ps1")
 
 class _UiaWorker:
     """Windows PowerShell persistente con UI Automation cargado: evita ~5 s de arranque por consulta."""
+    script = UIA_PS
+    label = "UI Automation"
 
     def __init__(self):
         self.proc = None
@@ -659,7 +662,7 @@ class _UiaWorker:
         import subprocess
         import threading
         self.proc = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                      "-File", UIA_PS, "-Loop"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      "-File", self.script, "-Loop"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, creationflags=0x08000000)
         self.lines = queue.Queue()
         out, q = self.proc.stdout, self.lines
@@ -672,17 +675,17 @@ class _UiaWorker:
             return json.loads(self.lines.get(timeout=timeout).decode("utf-8", "replace"))
         except queue.Empty:
             self.close()
-            raise RuntimeError(f"UI Automation no respondio en {timeout} s (ventana muy grande o colgada); "
+            raise RuntimeError(f"{self.label} no respondio en {timeout} s (ventana muy grande o colgada); "
                                "usa la captura")
 
     def query(self, hwnd, timeout=20):
         if not self.proc or self.proc.poll() is not None:
             self._start()
-        self.proc.stdin.write(f"{int(hwnd)}\n".encode())
+        self.proc.stdin.write(f"{hwnd}\n".encode())
         self.proc.stdin.flush()
         data = self._read(timeout)
         if "error" in data:
-            raise RuntimeError("UI Automation: " + data["error"][:300])
+            raise RuntimeError(f"{self.label}: " + data["error"][:300])
         return data
 
     def close(self):
@@ -702,7 +705,7 @@ def ui_elements(hwnd=None):
         return []
     r = wt.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
-    data = _UIA.query(hwnd)
+    data = _UIA.query(int(hwnd))
     rx, ry, rw, rh = data.get("root") or (r.left, r.top, r.right - r.left, r.bottom - r.top)
     # la consulta corre en un proceso sin DPI-aware: reescalar del rect raiz al rect fisico real
     kx = (r.right - r.left) / rw if rw else 1.0
@@ -717,6 +720,101 @@ def ui_elements(hwnd=None):
         cx, cy = to_shot(px + pw / 2, py + ph / 2)
         res.append((name or "", kind, cx, cy, round(pw * SCALE), round(ph * SCALE), bool(enabled)))
     return res
+
+
+OCR_PS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr.ps1")
+
+
+class _OcrWorker(_UiaWorker):
+    script = OCR_PS
+    label = "OCR"
+
+
+_OCR = _OcrWorker()
+
+
+def ocr_lines(hwnd=None):
+    """Texto visible por OCR en la ventana (activa por defecto; 0 = pantalla entera):
+    [(texto, cx, cy, w, h, [(palabra, cx, cy, w, h), ...])] en coordenadas de captura.
+    Se hace OCR a la pantalla completa a tamaño real y se filtra por la ventana: el motor de Windows
+    devuelve rectangulos desplazados en imagenes pequeñas (corrige un angulo de texto interno)."""
+    if hwnd == 0:
+        left, top, right, bottom = SX, SY, SX + SW, SY + SH
+    else:
+        hwnd = hwnd or user32.GetForegroundWindow()
+        r = wt.RECT()
+        if not hwnd or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return []
+        left, top = max(r.left, SX), max(r.top, SY)
+        right, bottom = min(r.right, SX + SW), min(r.bottom, SY + SH)
+    if right - left < 8 or bottom - top < 8:
+        return []
+    _OCR.n = getattr(_OCR, "n", 0) + 1
+    path = os.path.join(tempfile.gettempdir(), f"cu_ocr_{os.getpid()}_{_OCR.n}.png")  # el worker retiene el anterior
+    with open(path, "wb") as f:
+        f.write(_png(SW, SH, _grab((0, 0, SW, SH), SW, SH)))
+    try:
+        data = _OCR.query(path, timeout=30)
+    finally:
+        for k in range(max(1, _OCR.n - 3), _OCR.n):  # limpiar los viejos (si aun estan bloqueados, se reintenta luego)
+            try:
+                os.remove(os.path.join(tempfile.gettempdir(), f"cu_ocr_{os.getpid()}_{k}.png"))
+            except OSError:
+                pass
+
+    def box(x, y, bw, bh):
+        cx, cy = to_shot(SX + x + bw / 2, SY + y + bh / 2)
+        return cx, cy, round(bw * SCALE), round(bh * SCALE)
+
+    out = []
+    for ln in data.get("lines") or []:
+        words = ln["words"]
+        if words and not isinstance(words[0], list):  # PowerShell aplana listas de un elemento
+            words = [words]
+        words = [w for w in words if left <= SX + w[1] + w[3] / 2 <= right and top <= SY + w[2] + w[4] / 2 <= bottom]
+        if not words:
+            continue
+        x0, y0 = min(w[1] for w in words), min(w[2] for w in words)
+        x1, y1 = max(w[1] + w[3] for w in words), max(w[2] + w[4] for w in words)
+        out.append((" ".join(w[0] for w in words), *box(x0, y0, x1 - x0, y1 - y0),
+                    [(t, *box(x, y, bw, bh)) for t, x, y, bw, bh in words]))
+    return out
+
+
+def _format_ocr(lines):
+    rows = [f"- «{t}» en ({cx},{cy})" for t, cx, cy, *_ in lines]
+    return "\n".join(rows) if rows else "(el OCR no encontro texto; usa la captura)"
+
+
+def _find_text(query, nth=1, window=None):
+    """(texto, cx, cy) del texto visible que coincide con query (palabras consecutivas o linea)."""
+    lines = ocr_lines(_resolve_window(window))
+    import difflib
+    q = "".join(query.casefold().split())  # sin espacios: el OCR a veces parte palabras ('Nom bre:')
+    exact, starts, within, fuzzy = [], [], [], []
+    for t, lcx, lcy, lw, lh, words in lines:
+        for i in range(len(words)):
+            for j in range(i, min(len(words), i + 8)):  # tramos de palabras consecutivas
+                span = words[i:j + 1]
+                joined = "".join(w[0] for w in span).casefold()
+                if len(joined) > len(q) + 4:
+                    break
+                if q in joined:
+                    kind = exact if joined == q else starts if joined.startswith(q) else within
+                elif len(q) >= 4 and difflib.SequenceMatcher(None, q, joined).ratio() >= 0.8:
+                    kind = fuzzy
+                else:
+                    continue
+                x0 = min(w[1] - w[3] / 2 for w in span)
+                x1 = max(w[1] + w[3] / 2 for w in span)
+                kind.append((" ".join(w[0] for w in span), round((x0 + x1) / 2),
+                             round(sum(w[2] for w in span) / len(span))))
+    pool = exact + starts + within + fuzzy
+    if len(pool) < nth:
+        seen = [t for t, *_ in lines][:40]
+        raise ValueError(f"no veo el texto '{query}' en {window or 'la ventana activa'}. Texto visible: "
+                         f"{', '.join(repr(t) for t in seen)}")
+    return pool[nth - 1]
 
 
 _sig(user32.FindWindowW, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
@@ -801,6 +899,26 @@ def _grab_dxgi(src, out_w, out_h):
             _DUP["obj"].close()
         _DUP["obj"] = None
         return None
+
+
+SETTLE_MAX = float(os.environ.get("CU_SETTLE_MAX", "0.4"))
+SETTLE_QUIET = float(os.environ.get("CU_SETTLE_QUIET", "0.07"))
+
+
+def _settle(max_s=None):
+    """Espera a que la interfaz reaccione: hasta SETTLE_MAX s (o max_s), pero se corta en cuanto la pantalla
+    lleva SETTLE_QUIET s sin cambiar (con DXGI). Sin DXGI, espera fija."""
+    limit = SETTLE_MAX if max_s is None else min(SETTLE_MAX, max_s)
+    dup = _DUP["obj"]
+    if dup is None or SETTLE_QUIET <= 0:
+        time.sleep(limit)
+        return
+    t0 = time.perf_counter()
+    time.sleep(0.04)  # el evento tarda un instante en llegar a la app y pintarse
+    try:
+        dup.wait_quiet(int(SETTLE_QUIET * 1000), max(1.0, (limit - (time.perf_counter() - t0)) * 1000))
+    except Exception:
+        time.sleep(max(0.0, limit - (time.perf_counter() - t0)))
 
 
 def _grab(src, out_w, out_h):
@@ -950,7 +1068,7 @@ def _schema(props, req):
 
 
 ACTIONS = {"click", "double_click", "right_click", "move", "drag", "scroll", "type", "key", "open_app",
-           "focus_window", "click_element"}
+           "focus_window", "click_element", "click_text"}
 _WINDOW = {"window":{"type": "string", "description": "Opcional: solo ejecutar si el titulo o el "
                                                        "programa de la ventana activa contiene este texto"}}
 _AFTER = " Devuelve la ventana activa y una captura nueva: compruebala."
@@ -996,6 +1114,23 @@ TOOLS = {
                                "type": {"type": "string", "description": "Opcional: Button, Edit, MenuItem..."},
                                "nth": {"type": "integer", "description": "Opcional: el n-esimo si hay varios"},
                                "double": {"type": "boolean"}}, ["name"])),
+    "batch": ("Ejecuta VARIAS herramientas seguidas en una sola llamada (mucho mas rapido que una por una): "
+              "p.ej. clic en un campo, type, key enter. Cada paso es {\"tool\": \"click\", \"x\": 10, \"y\": 20}. "
+              "Solo el ultimo paso devuelve captura. Se detiene en el primer error. Usalo cuando ya sabes "
+              "las coordenadas de los pasos; no mezcles pasos que dependan de ver el resultado del anterior.",
+              _schema({"steps": {"type": "array", "items": {"type": "object", "properties": {
+                  "tool": {"type": "string"}}, "required": ["tool"], "additionalProperties": True}}}, ["steps"])),
+    "ocr": ("Lee en TEXTO lo que se ve en una ventana (OCR de Windows) con las coordenadas de cada linea. "
+            "Sirve en apps cuyos controles UI Automation no nombra (Tk, Qt, juegos, canvas, imagenes). "
+            "window='pantalla' lee toda la pantalla.",
+            _schema({"window": {"type": "string", "description": "Opcional: titulo/programa, 'pantalla' o "
+                                                               "'barra de tareas'"}}, [])),
+    "click_text": ("Hace clic en el texto visible `text` (OCR): como click_element pero para cualquier app, "
+                   "aunque sus controles no tengan nombre accesible." + _AFTER,
+                   _schema({"text": {"type": "string"},
+                            "window": {"type": "string", "description": "Opcional: titulo/programa de la ventana"},
+                            "nth": {"type": "integer", "description": "Opcional: la n-esima coincidencia"},
+                            "double": {"type": "boolean"}}, ["text"])),
     "list_windows": ("Lista las ventanas abiertas (titulo, programa, si estan minimizadas) y la activa.",
                      _schema({}, [])),
     "focus_window": ("Trae al frente (y restaura si esta minimizada) la primera ventana cuyo titulo o "
@@ -1007,14 +1142,44 @@ TOOLS = {
 }
 
 
-def call(name, a):
-    """Devuelve lista de bloques de contenido MCP."""
+def _batch(steps):
+    """Ejecuta varias herramientas seguidas en una sola llamada; solo el ultimo paso devuelve captura.
+    Se detiene en el primer error o PAUSA/DETENIDO e informa hasta donde llego."""
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("steps debe ser una lista no vacia de {tool, ...argumentos}")
+    log = []
+    for i, st in enumerate(steps, 1):
+        st = dict(st)
+        tool = st.pop("tool", None)
+        if tool not in TOOLS or tool == "batch":
+            raise ValueError(f"paso {i}: herramienta invalida {tool!r}")
+        last = i == len(steps)
+        try:
+            blocks = call(tool, st, shot=last)
+        except Interrupted as e:
+            raise Interrupted("\n".join(log + [f"paso {i} ({tool}): {e}"]))
+        except Exception as e:
+            log.append(f"paso {i} ({tool}): ERROR {e}")
+            return _shot_blocks(f"batch interrumpido en el paso {i} de {len(steps)}:\n" + "\n".join(log))
+        text = blocks[0]["text"]
+        full = tool in ("ui_elements", "list_windows", "cursor_position")
+        log.append(f"{i}. {tool}: " + (text if full else text.splitlines()[0]))
+        if last:
+            blocks[0]["text"] = f"ok: batch de {len(steps)} pasos\n" + "\n".join(log[:-1] + [""]) + text
+            return blocks
+    return [{"type": "text", "text": "\n".join(log)}]
+
+
+def call(name, a, shot=True):
+    """Devuelve lista de bloques de contenido MCP. shot=False: acciones solo en texto (pasos de un batch)."""
     if name not in TOOLS:
         raise KeyError(f"herramienta desconocida: {name}")
     missing = [k for k in TOOLS[name][1]["required"] if k not in a]
     if missing:
         raise ValueError(f"faltan argumentos obligatorios: {', '.join(missing)} "
                          f"(esquema: {json.dumps(TOOLS[name][1]['properties'], ensure_ascii=False)})")
+    if name == "batch":
+        return _batch(a["steps"])
     if name == "screenshot":
         return _shot_blocks("ok", a.get("grid"))
     if name == "zoom":
@@ -1031,10 +1196,18 @@ def call(name, a):
             where = " [minimizada]" if m else (" en x={} y={} ancho={} alto={}".format(*rect) if rect else "")
             rows.append(f"- «{t}» ({e}){where}")
         return [{"type": "text", "text": _describe_active() + "\nVentanas abiertas:\n" + "\n".join(rows)}]
+    if name == "ocr":
+        hwnd = 0 if a.get("window") == "pantalla" else _resolve_window(a.get("window"))
+        return [{"type": "text", "text": _describe_active() + "\nTexto visible por OCR (centro en coordenadas de "
+                 "captura):\n" + _format_ocr(ocr_lines(hwnd))}]
     if name == "ui_elements":
         where = f"Elementos de «{a['window']}»" if a.get("window") else "Elementos"
-        return [{"type": "text", "text": _describe_active() + f"\n{where} (centro en coordenadas de captura):\n"
-                 + _format_elements(ui_elements(_resolve_window(a.get("window"))))}]
+        hwnd = _resolve_window(a.get("window"))
+        els = ui_elements(hwnd)
+        text = _describe_active() + f"\n{where} (centro en coordenadas de captura):\n" + _format_elements(els)
+        if sum(1 for e in els if e[0]) < 3:  # app con controles dibujados a mano: UIA no da nombres
+            text += "\nUIA da pocos nombres; texto visible por OCR:\n" + _format_ocr(ocr_lines(hwnd))
+        return [{"type": "text", "text": text}]
     if name == "cursor_position":
         agent = OV.position() if OV else None
         return [{"type": "text", "text": json.dumps({"agent": to_shot(*agent) if agent else None,
@@ -1074,18 +1247,48 @@ def call(name, a):
     elif name == "key":
         press(a["keys"])
     if name == "click_element":
-        el = _find_element(a["name"], a.get("type"), int(a.get("nth") or 1), a.get("window"))
-        note = click(el[2], el[3], count=2 if a.get("double") else 1)
-        header = f"ok: clic en {el[1]} «{el[0]}» en ({el[2]},{el[3]}){note}"
+        try:
+            el = _find_element(a["name"], a.get("type"), int(a.get("nth") or 1), a.get("window"))
+            note = click(el[2], el[3], count=2 if a.get("double") else 1)
+            header = f"ok: clic en {el[1]} «{el[0]}» en ({el[2]},{el[3]}){note}"
+        except ValueError as e:  # UIA no lo ve: probar con el texto visible
+            try:
+                label, cx, cy = _find_text(a["name"], int(a.get("nth") or 1), a.get("window"))
+            except ValueError:
+                raise e
+            header = (f"ok: clic en el texto «{label}» en ({cx},{cy}) (por OCR; UIA no lo exponia)"
+                      + click(cx, cy, count=2 if a.get("double") else 1))
+    elif name == "click_text":
+        label, cx, cy = _find_text(a["text"], int(a.get("nth") or 1), a.get("window"))
+        header = f"ok: clic en el texto «{label}» en ({cx},{cy})" + click(cx, cy, count=2 if a.get("double") else 1)
     elif name == "open_app":
         header = "ok: " + open_app(a["name"])
     elif name == "focus_window":
         focus_window(a["title"])
     # en modo texto, arrastrar sigue devolviendo captura: es una accion visual por naturaleza
+    if not shot:
+        _settle(0.2)
+        return [{"type": "text", "text": f"{header} · " + _describe_active()}]
     if name == "move" or (not AUTO_SHOT and name != "drag"):
         return [{"type": "text", "text": f"{header} · " + _describe_active()}]
-    time.sleep(0.4)  # que la interfaz reaccione antes de capturar
+    _settle()  # que la interfaz reaccione antes de capturar
     return _shot_blocks(header)
+
+
+def _prewarm():
+    """Arranca en segundo plano los PowerShell de UIA y OCR: asi la primera consulta no paga ~5 s."""
+    if os.environ.get("CU_PREWARM", "1") != "1":
+        return
+    import threading
+
+    def go(worker):
+        try:
+            worker._start()
+        except Exception as e:  # sin prewarm sigue funcionando (arranca bajo demanda)
+            print(f"computer-use: prewarm {worker.label} fallo: {e}", file=sys.stderr)
+
+    for w in (_UIA, _OCR):
+        threading.Thread(target=go, args=(w,), daemon=True).start()
 
 
 def handle(msg):
@@ -1093,6 +1296,7 @@ def handle(msg):
     if mid is None:  # notificacion
         return None
     if method == "initialize":
+        _prewarm()
         res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-03-26"),
                "capabilities": {"tools": {}}, "serverInfo": {"name": "computer-use", "version": "0.3.0"},
                "instructions": INSTRUCTIONS}

@@ -228,6 +228,7 @@ def _dpi_scale():
         return 1.0
 
 
+SPEED = max(0.25, float(os.environ.get("CU_SPEED", "1")))  # >1 = cursor mas rapido
 RIPPLE_FRAMES = 18
 RIPPLE_DUR = 0.42
 
@@ -430,13 +431,14 @@ class Overlay:
     def _ok(self):
         return self.ready.is_set() and not self.error
 
-    def move_to(self, x, y, timeout=3.0):
-        """Vuela hasta (x, y) y bloquea hasta llegar."""
+    def move_to(self, x, y, timeout=3.0, wait=True):
+        """Vuela hasta (x, y). Con wait=True bloquea hasta llegar; con False solo lo encola."""
         if not self._ok():
             return
         ev = threading.Event()
         self.q.put(("move", x, y, ev))
-        ev.wait(timeout)
+        if wait:
+            ev.wait(timeout)
 
     def jump(self, x, y):
         self.q.put(("jump", x, y))
@@ -580,7 +582,7 @@ class Overlay:
                 self.pos = (x, y)
                 ev.set()
                 return
-            dur = 0.20 + 0.40 * min(dist, 1800) / 1800
+            dur = (0.12 + 0.26 * min(dist, 1800) / 1800) / SPEED
             # punto de control desplazado en perpendicular: trayectoria en arco suave
             nx, ny = -(y - y0) / dist, (x - x0) / dist
             bend = 0.12 * dist * (1 if x >= x0 else -1)
