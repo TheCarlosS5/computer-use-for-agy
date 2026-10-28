@@ -65,3 +65,8 @@ vuelve a su sitio tras cada clic; ~250 ms por clic en modo texto.
 Con herramientas que ya devuelven texto accionable (OCR, `fill`, `batch`) razonar mas no ayuda: `flash-low` es el
 mas rapido y igual de fiable. Recomendado para tareas de formularios/tableros: `agy --model gemini-3.8-flash-low`.
 Para diseno visual (Canva) ningun modelo flash fue suficiente.
+
+## Trello, tarea corta con flash-low (anadir una tarjeta a un tablero existente)
+
+agy `gemini-3.8-flash-low`: **37 s**, 8 llamadas MCP (ocr + clics + un batch), verificado con captura (tarjeta visible en
+«En curso»). Antes (flash-medium, crear tablero completo): 84 s.
