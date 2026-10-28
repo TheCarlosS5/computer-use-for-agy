@@ -44,3 +44,12 @@ de las herramientas). Las herramientas pasan de ~9 s a ~4 s por tarea.
 
 Conclusion: en UI con estado y feedback visual (Canva) el cuello de botella es el criterio visual del modelo, no la
 velocidad de la herramienta; en formularios y tableros agy con `batch`/OCR queda a ~1.3x de Claude.
+
+## Precision del cursor (`bench/cursor_accuracy.py`)
+
+7 destinos (esquinas, centro, saltos largos): error del cursor del agente 0 px en todos; el raton real del usuario
+vuelve a su sitio tras cada clic; ~250 ms por clic en modo texto.
+
+## CLI `cu` (agentes solo con terminal)
+
+`cu ocr`, `cu click_text`, `cu fill`, `cu wait_text` y `cu batch -` verificados contra CU Bench (DONE en el log).

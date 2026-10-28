@@ -10,6 +10,11 @@ cursor virtual del agente persiste entre comandos.
   cu list_windows | cu focus_window TITULO
   cu ui_elements [--window=X]   botones/campos/menus de la ventana activa (o X), en texto
   cu click_element NOMBRE [--window=X]   clic por nombre (X puede ser "barra de tareas")
+  cu ocr [--window=X|pantalla]  texto visible (OCR) con coordenadas: para apps sin nombres UIA
+  cu click_text TEXTO [--window=X] [--dx=N --dy=N]   clic en un texto visible (OCR)
+  cu fill ETIQUETA TEXTO [--where=below] [--clear] [--submit] [--window=X]   escribe en el campo junto a una etiqueta
+  cu wait_text TEXTO [--gone] [--timeout=S] [--window=X]   espera a que un texto aparezca/desaparezca
+  cu batch pasos.json|-          varias acciones en una llamada: [{"tool":"click","x":1,"y":2}, ...]
   (cada accion imprime la ventana activa y guarda una captura nueva)
   cu click X Y [left|right|middle]
   cu double_click X Y | cu right_click X Y | cu move X Y
@@ -136,6 +141,26 @@ def main(argv):
         rest = " ".join(x for x in a if not x.startswith("--window="))
         opts = {"window": win[0]} if win else {}
         content = call(cmd, name=rest, **opts) if cmd == "click_element" else call(cmd, **opts)
+    elif cmd in ("ocr", "click_text", "fill", "wait_text"):
+        opts = {}
+        rest = []
+        for x in a:
+            if x.startswith("--") and "=" in x:
+                k, v = x[2:].split("=", 1)
+                opts[k] = float(v) if k in ("timeout",) else int(v) if k in ("dx", "dy", "nth") else v
+            elif x.startswith("--"):
+                opts[x[2:]] = True
+            else:
+                rest.append(x)
+        if cmd == "ocr":
+            content = call("ocr", **opts)
+        elif cmd == "fill":
+            content = call("fill", label=rest[0], text=" ".join(rest[1:]), **opts)
+        else:
+            content = call(cmd, text=" ".join(rest), **opts)
+    elif cmd == "batch":
+        raw = sys.stdin.read() if a[0] == "-" else open(a[0], encoding="utf-8").read()
+        content = call("batch", steps=json.loads(raw))
     elif cmd in ("cursor_position", "hide_cursor", "list_windows"):
         content = call(cmd)
     elif cmd == "call":
