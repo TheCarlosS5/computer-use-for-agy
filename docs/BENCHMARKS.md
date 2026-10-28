@@ -53,3 +53,15 @@ vuelve a su sitio tras cada clic; ~250 ms por clic en modo texto.
 ## CLI `cu` (agentes solo con terminal)
 
 `cu ocr`, `cu click_text`, `cu fill`, `cu wait_text` y `cu batch -` verificados contra CU Bench (DONE en el log).
+
+## agy: que modelo usar con Ghosthand (CU Bench, herramientas v0.4, 2026-10-28 ~00:30)
+
+| Modelo | Tiempos | Exito |
+|---|---|---|
+| gemini-3.8-flash-low | 24 s, 22 s, 27 s | 3/3 |
+| gemini-3.8-flash-medium | 54 s, 67 s, 140 s | 3/3 |
+| gemini-3.8-flash-high | 67 s | 1/1 |
+
+Con herramientas que ya devuelven texto accionable (OCR, `fill`, `batch`) razonar mas no ayuda: `flash-low` es el
+mas rapido y igual de fiable. Recomendado para tareas de formularios/tableros: `agy --model gemini-3.8-flash-low`.
+Para diseno visual (Canva) ningun modelo flash fue suficiente.
