@@ -1,4 +1,8 @@
-# computer-use
+# Ghosthand
+
+> Antes «computer-use». «Computer Use» es el nombre del producto de otras empresas, así que el proyecto
+> se llama **Ghosthand** (mano fantasma: un cursor virtual que trabaja por ti). El comando sigue siendo `cu` y
+> la carpeta se mantiene para no romper las configuraciones MCP ya registradas.
 
 Control del escritorio de Windows para cualquier agente de IA, al estilo del Computer Use de Codex:
 un **cursor virtual del agente** (flecha con la etiqueta del agente) vuela con animación hasta cada
@@ -11,8 +15,10 @@ vuelve a su sitio. Python puro + Win32 (ctypes), sin dependencias.
 | `overlay.py` | Cursor virtual, marco de sesión y vigilancia de intervención del usuario |
 | `capture.py` | Captura con DXGI Desktop Duplication (COM vía ctypes) |
 | `uia.ps1` | Lista elementos de UI Automation (lo invoca `ui_elements`) |
+| `ocr.ps1` | OCR nativo de Windows (`ocr`, `click_text`, `fill`, `wait_text`) |
 | `cu.py`, `bin/cu.cmd` | CLI para agentes que solo tienen terminal |
 | `test_harness.py` | Prueba de extremo a extremo con una ventana Tk |
+| `bench/` | Benchmarks: ventana de tarea, latencia, guion y resumen de trazas de agy |
 
 ## Herramientas
 
@@ -22,7 +28,15 @@ vuelve a su sitio. Python puro + Win32 (ctypes), sin dependencias.
 `ui_elements` (botones/campos/menús de la ventana activa **en texto**, vía UI Automation),
 `click_element` (clic por nombre; `window="barra de tareas"` también), `list_windows`, `focus_window`,
 `zoom` (amplía una zona con cuadrícula fina etiquetada en coordenadas de captura), `cursor_position`,
-`wait`, `hide_cursor`. `screenshot` acepta `grid=true` (cuadrícula cada 100 px con coordenadas). Las coordenadas van en el espacio de la imagen que devuelve `screenshot`.
+`wait`, `hide_cursor`.
+
+Herramientas de velocidad y de agentes sin visión (v0.4):
+
+- `batch(steps=[{tool, ...}])`: varias acciones en una sola llamada MCP, una sola captura al final.
+- `ocr`, `click_text`, `fill(label, text)`, `wait_text`: texto visible con coordenadas (Windows.Media.Ocr) para apps
+  cuyos controles UI Automation no nombra (Tk, Qt, canvas, juegos). `ui_elements` hace OCR solo cuando UIA no da nombres.
+- Espera adaptativa tras cada acción (`CU_SETTLE_MAX`, `CU_SETTLE_QUIET`): se corta en cuanto la pantalla deja de
+  cambiar. `CU_SPEED` acelera el vuelo del cursor. `screenshot` acepta `grid=true` (cuadrícula cada 100 px con coordenadas). Las coordenadas van en el espacio de la imagen que devuelve `screenshot`.
 
 Cada acción devuelve la ventana activa (título, programa, rectángulo) y una captura nueva.
 Las instrucciones de uso viajan en el handshake MCP (`instructions`) y en `cu instructions`.

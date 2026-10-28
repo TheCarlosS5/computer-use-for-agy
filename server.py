@@ -1068,7 +1068,7 @@ Referencia rapida (todas las coordenadas son del espacio de `screenshot`; opcion
   scroll(x,y[,dx,dy]) · type(text[,window]) · key(keys[,window]) ej. "ctrl+s", "enter"
   click_element(name[,window,type,nth,double]) · click_text(text[,window,nth,dx,dy,double])  (por nombre / texto visible)
   fill(label,text[,where=right|below,clear,submit,window])  (escribe en el campo junto a una etiqueta visible)
-  open_app(name) · focus_window(title) · wait(seconds) · cursor_position · hide_cursor
+  open_app(name) · focus_window(title) · wait(seconds) · wait_text(text[,gone,timeout,window]) · cursor_position · hide_cursor
   batch(steps=[{"tool":"fill","label":"Nombre:","text":"Ana"}, {"tool":"click_text","text":"Enviar"}])
 Ejemplo de tarea en 2 llamadas: ocr/ui_elements para ver  ->  batch con fill / click_text / key."""
 
@@ -1144,6 +1144,12 @@ TOOLS = {
                       "clear": {"type": "boolean"}, "submit": {"type": "boolean"},
                       "window": {"type": "string", "description": "Opcional: titulo/programa de la ventana"},
                       "nth": {"type": "integer"}}, ["label", "text"])),
+    "wait_text": ("Espera (OCR) a que el texto `text` aparezca en la ventana, o con gone=true a que desaparezca. "
+                  "Devuelve en cuanto ocurre: mejor que wait + captura para esperar cargas, diálogos o "
+                  "confirmaciones. timeout en segundos (por defecto 10, max 60).",
+                  _schema({"text": {"type": "string"}, "gone": {"type": "boolean"}, "timeout": {"type": "number"},
+                           "window": {"type": "string", "description": "Opcional: titulo/programa de la ventana"}},
+                          ["text"])),
     "ocr": ("Lee en TEXTO lo que se ve en una ventana (OCR de Windows) con las coordenadas de cada linea. "
             "Sirve en apps cuyos controles UI Automation no nombra (Tk, Qt, juegos, canvas, imagenes). "
             "window='pantalla' lee toda la pantalla.",
@@ -1222,6 +1228,24 @@ def call(name, a, shot=True):
             where = " [minimizada]" if m else (" en x={} y={} ancho={} alto={}".format(*rect) if rect else "")
             rows.append(f"- «{t}» ({e}){where}")
         return [{"type": "text", "text": _describe_active() + "\nVentanas abiertas:\n" + "\n".join(rows)}]
+    if name == "wait_text":
+        t0 = time.time()
+        limit = min(max(float(a.get("timeout") or 10), 0.5), 60)
+        gone = bool(a.get("gone"))
+        while True:
+            _guard()
+            try:
+                found = _find_text(a["text"], 1, a.get("window"))
+            except ValueError:
+                found = None
+            if (found is None) == gone:
+                where = f" en ({found[1]},{found[2]})" if found else ""
+                return [{"type": "text", "text": f"ok: «{a['text']}» {'ya no esta' if gone else 'visible'}{where} "
+                                                 f"tras {time.time() - t0:.1f} s · " + _describe_active()}]
+            if time.time() - t0 >= limit:
+                raise ValueError(f"tras {limit:.0f} s «{a['text']}» {'sigue visible' if gone else 'no aparecio'}. "
+                                 + _describe_active())
+            time.sleep(0.15)
     if name == "ocr":
         hwnd = 0 if a.get("window") == "pantalla" else _resolve_window(a.get("window"))
         return [{"type": "text", "text": _describe_active() + "\nTexto visible por OCR (centro en coordenadas de "
@@ -1336,7 +1360,7 @@ def handle(msg):
     if method == "initialize":
         _prewarm()
         res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-03-26"),
-               "capabilities": {"tools": {}}, "serverInfo": {"name": "computer-use", "version": "0.3.0"},
+               "capabilities": {"tools": {}}, "serverInfo": {"name": "ghosthand", "version": "0.4.0"},
                "instructions": INSTRUCTIONS}
     elif method == "tools/list":
         res = {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (d, s) in TOOLS.items()]}

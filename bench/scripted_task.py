@@ -40,6 +40,7 @@ try:
     tool("batch", steps=[{"tool": "fill", "label": "Nombre:", "text": "Ana"},
                          {"tool": "click_text", "text": "Acepto"},
                          {"tool": "click_text", "text": "Enviar"}])
+    tool("wait_text", text="Enviado", timeout=5)
     t2 = time.perf_counter()
     print(f"observar {t1 - T0:.2f}s · batch {t2 - t1:.2f}s · total {t2 - T0:.2f}s")
     time.sleep(0.3)
