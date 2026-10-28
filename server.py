@@ -376,6 +376,8 @@ def type_text(text, delay=0.005):
             _guard(f": se escribieron {n} de {len(text)} caracteres y se corto el resto")
         if ch == "\n":
             press("enter")
+            if n + 1 < len(text):
+                _settle(0.35)  # tras Enter la app suele re-renderizar y mover el foco (Trello, chats...)
         elif ch == "\t":
             press("tab")
         else:
