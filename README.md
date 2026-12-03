@@ -4,11 +4,11 @@
 
 <br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Platform: Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
-[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-8B5CF6?style=for-the-badge)](#-arquitectura)
-[![Protocol: MCP + CLI](https://img.shields.io/badge/Protocol-MCP%20%2B%20CLI-F59E0B?style=for-the-badge)](#-setup-e-instalación)
+[![License: MIT](https://img.shields.io/badge/License-MIT-A8DAB5?style=flat&labelColor=1E2536&logoColor=white)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-A8C7FA?style=flat&labelColor=1E2536&logo=python&logoColor=A8C7FA)](https://www.python.org/)
+[![Platform: Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-C2E7FF?style=flat&labelColor=1E2536&logo=windows&logoColor=C2E7FF)](https://www.microsoft.com/windows)
+[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib)-EADDFF?style=flat&labelColor=1E2536)](#-arquitectura)
+[![Protocol: MCP + CLI](https://img.shields.io/badge/Protocol-MCP%20%2B%20CLI-FFDCC2?style=flat&labelColor=1E2536)](#-setup-e-instalación)
 
 **Control nativo del escritorio de Windows para cualquier agente de IA (Antigravity, Claude Code, Codex, VS Code, Cursor y CLI).**  
 Python puro + Win32 (`ctypes`) + DXGI Desktop Duplication + UI Automation + `Windows.Media.Ocr`, **sin instalar un solo paquete externo**.
