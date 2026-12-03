@@ -73,13 +73,27 @@ Todo el proyecto corre **100 % con la biblioteca estándar de Python (`ctypes`)*
 
 ## 🚀 Setup e instalación
 
-### 1. Requisitos previos
+### Opción 1 · Configuración automática con Antigravity (recomendada)
+
+Si ya usas **Antigravity CLI o IDE**, no necesitas editar archivos a mano: simplemente pídele a Antigravity que lo instale y configure por ti con un prompt como este:
+
+```text
+Clona https://github.com/TheCarlosS5/computer-use-for-agy.git, detecta mi Python 3.10+ en Windows, configura automáticamente el servidor MCP "computer-use" en mi archivo de configuración (~/.gemini/config/mcp_config.json) apuntando a server.py con "-I", y verifica que funcione.
+```
+
+Antigravity se encargará de clonar el repositorio, ubicar tu ejecutable de `python.exe` (sin necesidad de instalar paquetes con `pip`), registrar el servidor MCP con `CU_AGENT_NAME: "Antigravity"` y dejar listo el CLI `cu` si lo deseas.
+
+---
+
+### Opción 2 · Configuración manual
+
+#### 1. Requisitos previos
 
 - **Sistema operativo:** Windows 10 o Windows 11 (sesión de escritorio interactiva, sin bloqueo de pantalla).
 - **Python:** Python **3.10 o superior** (no requiere `pip install` ni entorno virtual).
 - **PowerShell:** incluido por defecto en Windows (usado para UIA y OCR nativo).
 
-### 2. Clonar el repositorio
+#### 2. Clonar el repositorio
 
 ```powershell
 git clone https://github.com/TheCarlosS5/computer-use-for-agy.git
@@ -88,7 +102,7 @@ cd computer-use-for-agy
 
 > Sustituye `C:\ruta\a\python.exe` y `C:\ruta\a\computer-use-for-agy` por tus rutas locales exactas en los ejemplos siguientes.
 
-### 3. Conectar como servidor MCP
+#### 3. Conectar como servidor MCP
 
 <details open>
 <summary><strong>Antigravity CLI / IDE</strong> (<code>~/.gemini/config/mcp_config.json</code>)</summary>
@@ -177,7 +191,7 @@ CU_ACCENT = "10A37F"
 
 </details>
 
-### 4. Usar desde la terminal con el CLI `cu` (opcional)
+#### 4. Usar desde la terminal con el CLI `cu` (opcional)
 
 1. Ajusta la ruta de `python.exe` dentro de `bin/cu.cmd` (o usa `python -I cu.py`).
 2. Agrega la carpeta `bin\` al `PATH` de usuario en Windows.
