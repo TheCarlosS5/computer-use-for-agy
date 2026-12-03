@@ -1,96 +1,313 @@
-# Ghosthand
+<div align="center">
 
-> Antes «computer-use». «Computer Use» es el nombre del producto de otras empresas, así que el proyecto
-> se llama **Ghosthand** (mano fantasma: un cursor virtual que trabaja por ti). El comando sigue siendo `cu` y
-> la carpeta se mantiene para no romper las configuraciones MCP ya registradas.
+<img src="docs/images/ghosthand-banner.png" alt="Ghosthand - Computer Use MCP Server for Windows" width="100%" />
 
-Control del escritorio de Windows para cualquier agente de IA, al estilo del Computer Use de Codex:
-un **cursor virtual del agente** (flecha con la etiqueta del agente) vuela con animación hasta cada
-objetivo, muestra una onda al hacer clic, y el ratón real del usuario solo se toma un instante y
-vuelve a su sitio. Python puro + Win32 (ctypes), sin dependencias.
+<br />
 
-| Archivo | Qué es |
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Platform: Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-8B5CF6?style=for-the-badge)](#-arquitectura)
+[![Protocol: MCP + CLI](https://img.shields.io/badge/Protocol-MCP%20%2B%20CLI-F59E0B?style=for-the-badge)](#-setup-e-instalación)
+
+**Control nativo del escritorio de Windows para cualquier agente de IA (Antigravity, Claude Code, Codex, VS Code, Cursor y CLI).**  
+Python puro + Win32 (`ctypes`) + DXGI Desktop Duplication + UI Automation + `Windows.Media.Ocr`, **sin instalar un solo paquete externo**.
+
+[Qué hace](#-qué-hace) · [Demostración visual](#-demostración-visual) · [Arquitectura](#-arquitectura) · [Setup e instalación](#-setup-e-instalación) · [Herramientas](#-referencia-de-herramientas-23-tools) · [Seguridad](#-seguridad-y-control-humano) · [Contributors](#-contributors)
+
+</div>
+
+---
+
+> **Nota sobre el nombre:** «Computer Use» es el nombre comercial de productos de terceros, por lo que el proyecto se denomina **Ghosthand** (*mano fantasma*: un cursor virtual que trabaja por ti). El comando CLI (`cu`) y la carpeta (`computer-use`) se mantienen compatibles con las configuraciones MCP existentes.
+
+---
+
+## ✨ Qué hace
+
+**Ghosthand** permite que un agente de IA vea la pantalla, inspeccione botones/textos y opere aplicaciones reales de Windows con la misma naturalidad que una persona:
+
+- **Cursor virtual animado y visible:** una flecha con el nombre y color del agente (`Antigravity`, `Claude`, `Gemini`, etc.) vuela hasta cada objetivo y dibuja una onda al hacer clic.
+- **Sin secuestrar tu ratón:** toma prestado el puntero físico solo el instante del clic y lo devuelve a su posición original (`CU_RESTORE_CURSOR=1`).
+- **Tres formas de entender la pantalla:**
+  1. **UI Automation (`ui_elements`, `click_element`):** lee árboles de controles en texto puro (muy rápido y sin gastar visión).
+  2. **OCR nativo de Windows (`ocr`, `click_text`, `fill`, `wait_text`):** usa `Windows.Media.Ocr` (WinRT) para apps dibujadas a mano, canvas, Tk, Qt o navegadores.
+  3. **Visión de alta precisión (`screenshot`, `grid=true`, `zoom`):** captura con **DXGI Desktop Duplication** (ve menú Inicio y paneles modernos, con respaldo GDI) y dibuja cuadrículas con coordenadas exactas.
+- **Ejecución por lotes (`batch`) y espera adaptativa:** encadena múltiples pasos en una sola llamada MCP y detecta automáticamente cuándo la pantalla deja de cambiar.
+- **CLI universal (`cu`):** cualquier agente o script de terminal puede controlar el escritorio hablando con un daemon HTTP local persistente (`127.0.0.1` + bearer token).
+
+---
+
+## 🖼️ Demostración visual
+
+Con `screenshot(grid=true)`, Ghosthand superpone una cuadrícula magenta cada `100 px` (con etiquetas en los bordes) en el espacio exacto de coordenadas que usan `click`, `drag` y `zoom`:
+
+<p align="center">
+  <img src="docs/images/grid-demo.png" alt="Captura real con cuadrícula de coordenadas de Ghosthand (grid=true)" width="92%" />
+</p>
+
+> Captura real tomada con el propio servidor MCP usando `screenshot(grid=true)` en resolución `1280x720`.
+
+---
+
+## 🏗️ Arquitectura
+
+Todo el proyecto corre **100 % con la biblioteca estándar de Python (`ctypes`)** y APIs integradas de Windows 10/11:
+
+<p align="center">
+  <img src="docs/images/architecture.png" alt="Diagrama de arquitectura de Ghosthand" width="95%" />
+</p>
+
+| Archivo / Carpeta | Responsabilidad |
 |---|---|
-| `server.py` | Servidor MCP por stdio (y daemon HTTP con `--http`) |
-| `overlay.py` | Cursor virtual, marco de sesión y vigilancia de intervención del usuario |
-| `capture.py` | Captura con DXGI Desktop Duplication (COM vía ctypes) |
-| `uia.ps1` | Lista elementos de UI Automation (lo invoca `ui_elements`) |
-| `ocr.ps1` | OCR nativo de Windows (`ocr`, `click_text`, `fill`, `wait_text`) |
-| `cu.py`, `bin/cu.cmd` | CLI para agentes que solo tienen terminal |
-| `test_harness.py` | Prueba de extremo a extremo con una ventana Tk |
-| `bench/` | Benchmarks: ventana de tarea, latencia, guion y resumen de trazas de agy |
+| `server.py` | Servidor MCP por `stdio` y daemon HTTP local (`--http`) con las 23 herramientas y espera adaptativa. |
+| `overlay.py` | Cursor virtual animado, marco pulsante de sesión, cartel de estado y hooks de bajo nivel (`PAUSA` / `Esc`). |
+| `capture.py` | Captura rápida vía **DXGI Desktop Duplication** (COM sobre `ctypes`) con respaldo automático GDI y cuadrícula. |
+| `uia.ps1` | Consulta de elementos de interfaz vía **Windows UI Automation** (`ui_elements`, `click_element`). |
+| `ocr.ps1` | Reconocimiento de texto nativo con **`Windows.Media.Ocr`** (`ocr`, `click_text`, `fill`, `wait_text`). |
+| `cu.py` / `bin/cu.cmd` | Cliente CLI para usar Ghosthand desde cualquier terminal o agente sin soporte MCP. |
+| `test_harness.py` | Prueba de extremo a extremo sobre una ventana Tkinter real (`click`, `type`, `key`, `drag`, `scroll`). |
+| `bench/` y `docs/BENCHMARKS.md` | Suite de benchmarks de latencia, precisión del cursor y métricas de ejecución con agentes. |
 
-## Herramientas
+---
 
-`screenshot`, `click`, `double_click`, `right_click`, `move` (hover), `drag`, `scroll`,
-`type` / `key` (con `window` opcional: solo actúan si esa ventana está activa), `open_app`
-(abre desde "Todas las apps" de Inicio y trae la ventana al frente; acepta nombres en español),
-`ui_elements` (botones/campos/menús de la ventana activa **en texto**, vía UI Automation),
-`click_element` (clic por nombre; `window="barra de tareas"` también), `list_windows`, `focus_window`,
-`zoom` (amplía una zona con cuadrícula fina etiquetada en coordenadas de captura), `cursor_position`,
-`wait`, `hide_cursor`.
+## 🚀 Setup e instalación
 
-Herramientas de velocidad y de agentes sin visión (v0.4):
+### 1. Requisitos previos
 
-- `batch(steps=[{tool, ...}])`: varias acciones en una sola llamada MCP, una sola captura al final.
-- `ocr`, `click_text`, `fill(label, text)`, `wait_text`: texto visible con coordenadas (Windows.Media.Ocr) para apps
-  cuyos controles UI Automation no nombra (Tk, Qt, canvas, juegos). `ui_elements` hace OCR solo cuando UIA no da nombres.
-- Espera adaptativa tras cada acción (`CU_SETTLE_MAX`, `CU_SETTLE_QUIET`): se corta en cuanto la pantalla deja de
-  cambiar. `CU_SPEED` acelera el vuelo del cursor. `screenshot` acepta `grid=true` (cuadrícula cada 100 px con coordenadas). Las coordenadas van en el espacio de la imagen que devuelve `screenshot`.
+- **Sistema operativo:** Windows 10 o Windows 11 (sesión de escritorio interactiva, sin bloqueo de pantalla).
+- **Python:** Python **3.10 o superior** (no requiere `pip install` ni entorno virtual).
+- **PowerShell:** incluido por defecto en Windows (usado para UIA y OCR nativo).
 
-Cada acción devuelve la ventana activa (título, programa, rectángulo) y una captura nueva.
-Las instrucciones de uso viajan en el handshake MCP (`instructions`) y en `cu instructions`.
+### 2. Clonar el repositorio
 
-## Seguridad y presencia (estilo Codex)
+```powershell
+git clone https://github.com/TheCarlosS5/computer-use-for-agy.git
+cd computer-use-for-agy
+```
 
-- Marco pulsante del color del agente en los 4 bordes + aviso "<agente> está usando tu PC · Esc para detener".
-- Si el usuario hace **clic o pulsa una tecla en la ventana del agente** (o en la barra de tareas), la
-  siguiente acción del agente no se ejecuta y recibe `PAUSA` (debe volver a mirar). Si el usuario usa
-  **otra** ventana (p. ej. chatea con el agente en la terminal) el agente sigue y solo recibe un aviso.
-  **Esc** físico sobre la ventana del agente lo detiene (`DETENIDO`, 120 s).
-  Las pulsaciones inyectadas por el propio agente se ignoran (hooks LL con flag `INJECTED`).
-- Captura con DXGI Desktop Duplication (ve menú Inicio y paneles modernos); GDI como respaldo.
-  El overlay se excluye de las capturas.
+> Sustituye `C:\ruta\a\python.exe` y `C:\ruta\a\computer-use-for-agy` por tus rutas locales exactas en los ejemplos siguientes.
 
-## Conexión
+### 3. Conectar como servidor MCP
 
-**MCP (Claude Code, Codex, Antigravity, Gemini CLI, VS Code, Cursor…):**
+<details open>
+<summary><strong>Antigravity CLI / IDE</strong> (<code>~/.gemini/config/mcp_config.json</code>)</summary>
+
 ```json
-{ "command": "C:\\Users\\Admin\\AppData\\Local\\Programs\\Python\\Python314\\python.exe",
-  "args": ["-I", "C:\\Users\\Admin\\dev\\computer-use\\server.py"] }
+{
+  "mcpServers": {
+    "computer-use": {
+      "command": "C:\\ruta\\a\\python.exe",
+      "args": [
+        "-I",
+        "C:\\ruta\\a\\computer-use-for-agy\\server.py"
+      ],
+      "env": {
+        "CU_AGENT_NAME": "Antigravity",
+        "CU_ACCENT": "4285F4"
+      }
+    }
+  }
+}
 ```
-Ya registrado en:
-- Claude Code (usuario): `desktop-control` (el nombre `computer-use` está reservado allí)
-- Codex: `~/.codex/config.toml` → `[mcp_servers.computer-use]`
-- Antigravity IDE/CLI: `~/.gemini/config/mcp_config.json`
-- VS Code: `%APPDATA%\Code\User\mcp.json`
 
-**Terminal (cualquier agente):** `cu` está en el PATH de usuario.
+</details>
+
+<details>
+<summary><strong>Claude Code</strong> (nombre recomendado: <code>desktop-control</code>)</summary>
+
+> En Claude Code el nombre `computer-use` está reservado internamente, por lo que se recomienda registrarlo como `desktop-control`:
+
+```powershell
+claude mcp add desktop-control -s user -- C:\ruta\a\python.exe -I C:\ruta\a\computer-use-for-agy\server.py
 ```
-cu screenshot            -> C:\...\cu_screenshot.png 1280x720   (abre la imagen para verla)
-cu click 640 360
-cu type "hola"
+
+O en `~/.claude.json`:
+
+```json
+{
+  "mcpServers": {
+    "desktop-control": {
+      "command": "C:\\ruta\\a\\python.exe",
+      "args": ["-I", "C:\\ruta\\a\\computer-use-for-agy\\server.py"],
+      "env": {
+        "CU_AGENT_NAME": "Claude",
+        "CU_ACCENT": "D97757"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Codex CLI</strong> (<code>~/.codex/config.toml</code>)</summary>
+
+```toml
+[mcp_servers.computer-use]
+command = "C:\\ruta\\a\\python.exe"
+args = ["-I", "C:\\ruta\\a\\computer-use-for-agy\\server.py"]
+
+[mcp_servers.computer-use.env]
+CU_AGENT_NAME = "Codex"
+CU_ACCENT = "10A37F"
+```
+
+</details>
+
+<details>
+<summary><strong>VS Code / Cursor</strong> (<code>%APPDATA%\Code\User\mcp.json</code>)</summary>
+
+```json
+{
+  "servers": {
+    "computer-use": {
+      "type": "stdio",
+      "command": "C:\\ruta\\a\\python.exe",
+      "args": ["-I", "C:\\ruta\\a\\computer-use-for-agy\\server.py"],
+      "env": {
+        "CU_AGENT_NAME": "Copilot",
+        "CU_ACCENT": "6E40C9"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+### 4. Usar desde la terminal con el CLI `cu` (opcional)
+
+1. Ajusta la ruta de `python.exe` dentro de `bin/cu.cmd` (o usa `python -I cu.py`).
+2. Agrega la carpeta `bin\` al `PATH` de usuario en Windows.
+3. Prueba los comandos directamente:
+
+```powershell
+cu instructions
+cu screenshot captura.png --grid
+cu open_app "Bloc de notas"
+cu type "Hola desde Ghosthand!"
 cu key ctrl+s
-cu scroll 640 400 3
 cu stop
 ```
-El primer comando arranca un daemon en `127.0.0.1` (puerto aleatorio, token en
-`%LOCALAPPDATA%\computer-use\daemon.json`) que se apaga solo tras 30 min sin uso.
 
-## Configuración (variables de entorno)
+El primer comando arranca automáticamente un daemon en `127.0.0.1` (puerto aleatorio con token en `%LOCALAPPDATA%\computer-use\daemon.json`) que mantiene vivo el cursor virtual entre llamadas y se apaga tras 30 minutos sin uso.
 
-`CU_AUTO_SCREENSHOT` (1; 0 = acciones solo en texto salvo `drag`) · `CU_GRID` (0) · `CU_CAPTURE` (`dxgi`|`gdi`) ·
-`CU_MAX_WIDTH` (1280) · `CU_SCREEN` (`primary`|`all`) · `CU_RESTORE_CURSOR` (1) · `CU_OVERLAY` (1) ·
-`CU_AGENT_NAME` (Claude) · `CU_ACCENT` (D97757) · `CU_IDLE_HIDE` (45 s) · `CU_DAEMON_IDLE_EXIT` (1800 s)
+---
 
-Para que cada agente tenga su propia etiqueta, añade p. ej. `"env": {"CU_AGENT_NAME": "Gemini"}`
-en su configuración MCP.
+## 🛠️ Referencia de herramientas (23 tools)
 
-## Límites
+Todas las coordenadas están en el espacio de píxeles de `screenshot` (`CU_MAX_WIDTH`, por defecto `1280` px de ancho).
 
-- No puede controlar ventanas elevadas (administrador/UAC) si el servidor no corre elevado.
-- El teclado va a la ventana con foco; haz clic en el campo antes de `type`.
-- `ui_elements` tarda ~6 s (arranca Windows PowerShell) y no ve apps con controles dibujados a mano
-  (p. ej. la calculadora clásica `calc1.exe`): ahí solo sirve la captura.
-- La búsqueda de Inicio de esta PC no devuelve resultados; por eso `open_app` usa la lista de apps.
-- Antigravity CLI guarda las capturas como archivo: el modelo solo las ve si las abre.
+| Categoría | Herramienta | Descripción |
+|---|---|---|
+| **Visión** | `screenshot(grid?)` | Captura pantalla PNG + ventana activa. Con `grid=true` dibuja cuadrícula magenta cada 100 px. |
+| | `zoom(x, y, w, h)` | Amplía una región con cuadrícula fina en coordenadas reales de captura. |
+| **Inspección** | `ui_elements(window?)` | Lista en texto botones, inputs y menús con sus coordenadas centrales (soporta `"barra de tareas"`). |
+| | `ocr(window?)` | Lee texto visible con coordenadas vía `Windows.Media.Ocr` (`window="pantalla"` lee todo). |
+| | `list_windows()` | Lista ventanas abiertas, ejecutables, estado minimizado y rectángulos. |
+| | `cursor_position()` | Devuelve la posición actual del cursor virtual del agente y del ratón real del usuario. |
+| **Ratón** | `click(x, y, button?)` | Clic en `(x, y)` (`left`, `right`, `middle`). |
+| | `double_click(x, y)` | Doble clic izquierdo en `(x, y)`. |
+| | `right_click(x, y)` | Clic derecho en `(x, y)`. |
+| | `move(x, y)` | Mueve el cursor virtual a `(x, y)` (*hover*). |
+| | `drag(x1, y1, x2, y2)` | Arrastra con botón izquierdo desde `(x1, y1)` hasta `(x2, y2)`. |
+| | `scroll(x, y, dx?, dy?)` | Rueda en `(x, y)` (`dy > 0` baja, `dy < 0` sube). |
+| **Teclado** | `type(text, window?)` | Escribe texto Unicode completo en la ventana activa (opcionalmente verificando `window`). |
+| | `key(keys, window?)` | Pulsa teclas o combinaciones (`"enter"`, `"ctrl+s"`, `"alt+f4"`, `"win+r"`). |
+| **Semánticas** | `click_element(name, ...)` | Clic por nombre UIA (`"Guardar"`, `"Minimizar"`, etc.). |
+| | `click_text(text, ...)` | Clic directo sobre texto visible encontrado por OCR (acepta `dx`, `dy`, `nth`, `double`). |
+| | `fill(label, text, ...)` | Ubica la etiqueta por OCR, hace clic a su derecha o debajo (`where="below"`) y escribe. |
+| | `wait_text(text, gone?, timeout?)` | Espera hasta que un texto aparezca o desaparezca (`gone=true`) en pantalla. |
+| **Ventanas y flujo** | `open_app(name)` | Abre una app desde Inicio y la trae al frente (acepta nombres en español). |
+| | `focus_window(title)` | Restaura y enfoca la primera ventana cuyo título o ejecutable coincida. |
+| | `batch(steps)` | Ejecuta múltiples herramientas seguidas en una sola llamada (solo la última captura pantalla). |
+| | `wait(seconds)` | Pausa N segundos (máx. 30 s) y devuelve nueva captura. |
+| | `hide_cursor()` | Oculta el cursor virtual y el marco de sesión al terminar la tarea. |
+
+### Ejemplo rápido con `batch`
+
+```json
+{
+  "steps": [
+    { "tool": "open_app", "name": "Bloc de notas" },
+    { "tool": "type", "text": "Hola mundo desde Ghosthand", "window": "Bloc de notas" },
+    { "tool": "key", "keys": "ctrl+s", "window": "Bloc de notas" }
+  ]
+}
+```
+
+---
+
+## ⚙️ Variables de entorno
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `CU_AGENT_NAME` | `Claude` | Nombre mostrado junto al cursor virtual y en el cartel superior. |
+| `CU_ACCENT` | `D97757` | Color hex RGB del marco, cursor y onda de clic (ej. `4285F4`). |
+| `CU_MAX_WIDTH` | `1280` | Ancho máximo (px) de las capturas devueltas al agente. |
+| `CU_SCREEN` | `primary` | `primary` (monitor principal) o `all` (escritorio virtual completo). |
+| `CU_AUTO_SCREENSHOT` | `1` | Si es `1`, cada acción devuelve automáticamente una nueva captura. |
+| `CU_GRID` | `0` | Si es `1`, dibuja la cuadrícula por defecto en todas las capturas. |
+| `CU_CAPTURE` | `dxgi` | Motor de captura preferido (`dxgi` o `gdi`). |
+| `CU_RESTORE_CURSOR` | `1` | Devuelve el ratón real del usuario a su sitio tras cada clic. |
+| `CU_OVERLAY` | `1` | Activa/desactiva el cursor virtual y marco visual (`0` para desactivar). |
+| `CU_WATCH_USER` | `1` | Activa detección de intervención física (`PAUSA` / `Esc`). |
+| `CU_IDLE_HIDE` | `45` | Segundos de inactividad antes de ocultar el overlay (`0` = nunca). |
+| `CU_STOP_HOLD` | `120` | Segundos de bloqueo tras pulsar `Esc` (`DETENIDO`). |
+| `CU_DAEMON_IDLE_EXIT` | `1800` | Segundos de inactividad antes de apagar el daemon HTTP de `cu`. |
+
+---
+
+## 🛡️ Seguridad y control humano
+
+1. **Marco visual activo:** mientras el agente actúa, aparece un borde pulsante del color configurado y el aviso *«`<agente>` está usando tu PC · Esc para detener»*.
+2. **Estado `PAUSA`:** si haces clic o presionas una tecla sobre la ventana donde trabaja el agente (o la barra de tareas), la siguiente acción se cancela automáticamente y devuelve `PAUSA` para obligar al agente a mirar de nuevo.
+3. **Estado `DETENIDO`:** pulsar la tecla física **`Esc`** sobre la ventana del agente detiene todas las acciones durante `CU_STOP_HOLD` segundos (`120 s`).
+4. **Límite de privilegios:** el servidor corre sin elevación; si una ventana administrativa (UAC) pasa a primer plano, `SendInput` se bloquea de forma segura.
+
+Consulta [`SECURITY.md`](SECURITY.md) para más detalles sobre el modelo de seguridad y cómo reportar vulnerabilidades.
+
+---
+
+## 🧪 Pruebas y Benchmarks
+
+Ejecuta la prueba de extremo a extremo (requiere sesión interactiva de escritorio, no sesión sin interfaz):
+
+```powershell
+mkdir out_test
+python -I test_harness.py out_test
+```
+
+Puedes revisar las mediciones de latencia, precisión del cursor y comparativas de modelos en [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) y en la carpeta [`bench/`](bench/).
+
+---
+
+## 🤝 Cómo contribuir
+
+¡Las contribuciones son bienvenidas! Por favor revisa:
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Reglas de diseño (*zero dependencies*), pruebas y flujo de Pull Requests.
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Código de conducta de la comunidad.
+- [Abrir un Bug Report](.github/ISSUE_TEMPLATE/bug_report.md) o [Proponer una mejora](.github/ISSUE_TEMPLATE/feature_request.md).
+
+---
+
+## 👥 Contributors
+
+Gracias a quienes hicieron posible **Ghosthand (`computer-use-for-agy`)**:
+
+- **[@TheCarlosS5](https://github.com/TheCarlosS5)** (Carlos Stiven Gutierrez Ramirez) — Creador, mantenedor del proyecto, arquitectura e integración con Antigravity y entornos Windows.
+- **Claude (Anthropic)** — Co-autoría inicial del servidor MCP, `overlay.py`, `capture.py` (DXGI), herramientas OCR/UIA y suite de benchmarks.
+- **Antigravity (Google DeepMind)** — Pruebas reales en escritorio, documentación visual y empaquetado Open Source.
+
+<a href="https://github.com/TheCarlosS5/computer-use-for-agy/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=TheCarlosS5/computer-use-for-agy" alt="Contributors" />
+</a>
+
+---
+
+## 📄 Licencia
+
+Este proyecto se distribuye bajo la **Licencia MIT**. Consulta el archivo [`LICENSE`](LICENSE) para más información.
